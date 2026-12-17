@@ -1,212 +1,250 @@
 import os
 
-# '#' and '\n' -> '0', everything else ('.', 'S', 'E') -> '1'
-TAB = bytes(48 if i in (35, 10) else 49 for i in range(256))
+# Maze text -> bit string: '#' and '\n' become '0', '.', 'S', 'E' become '1'.
+BITS = bytes(48 if i in (35, 10) else 49 for i in range(256))
+# Maze text -> 0 for open cells, 1 for walls and row-ending newlines.
+WALL = bytes(1 if i in (35, 10) else 0 for i in range(256))
 
 
-def solve_cell(m, w, s, probe):
-    """Level-by-level BFS on a flat bytearray. The newline at each row end
-    is the wall column, and a padding row of walls at the end absorbs
-    negative-index moves off the top/left edges. Returns None when the
-    probe at level 64 finds a wide frontier on a large maze: the caller
-    then restarts with the bidirectional search, which wins there."""
-    g = bytearray(m)
-    g += b"#" * (w + 1)
-    g[s] = 35
-    frontier = [s]
-    dist = 0
-    while frontier:
-        dist += 1
-        nxt = []
-        app = nxt.append
-        for u in frontier:
-            v = u - 1
-            c = g[v]
-            if c == 46:
-                g[v] = 35
-                app(v)
-            elif c == 69:
-                return dist
-            v = u + 1
-            c = g[v]
-            if c == 46:
-                g[v] = 35
-                app(v)
-            elif c == 69:
-                return dist
-            v = u - w
-            c = g[v]
-            if c == 46:
-                g[v] = 35
-                app(v)
-            elif c == 69:
-                return dist
-            v = u + w
-            c = g[v]
-            if c == 46:
-                g[v] = 35
-                app(v)
-            elif c == 69:
-                return dist
-        frontier = nxt
-        if probe and dist == 64 and len(frontier) >= 16:
-            return None
-    return -1
-
-
-def solve_bidir(m, w, s, t):
-    """Bidirectional BFS, expanding the smaller frontier one level at a
-    time. dist[] holds each visited cell's distance from its own side,
-    so a contact gives an exact candidate; the search stops once the
-    two frontier depths can no longer beat the best candidate."""
-    g = bytearray(m)
-    g += b"#" * (w + 1)
-    g[s] = 97
-    g[t] = 98
-    dist = [0] * (len(m) + w + 1)
-    qa = [s]
-    qb = [t]
-    ha = hb = 0
+def cell_search(m, w, s, t):
+    """Bidirectional BFS on a flat bytearray, one level at a time,
+    expanding the smaller frontier. The newline ending each row is the
+    wall column and a padding row of walls absorbs moves off the top,
+    left and bottom edges, so the inner loop needs no bounds checks.
+    Visited cells are marked 2 (from S) or 3 (from E); the first
+    contact with the other side's cells gives the exact answer, so no
+    distance array is kept."""
+    g = bytearray(m).translate(WALL)
+    g += b"\x01" * w
+    g[s] = 2
+    g[t] = 3
+    fa = [s]
+    fb = [t]
     da = db = 0
-    best = 1 << 30
-    while ha < len(qa) and hb < len(qb):
-        if da + db + 1 >= best:
-            break
-        if len(qa) - ha <= len(qb) - hb:
-            end = len(qa)
+    while fa and fb:
+        if len(fa) <= len(fb):
             da += 1
-            app = qa.append
-            while ha < end:
-                u = qa[ha]
-                ha += 1
+            nxt = []
+            app = nxt.append
+            for u in fa:
                 v = u - 1
                 c = g[v]
-                if c == 46:
-                    g[v] = 97
-                    dist[v] = da
+                if not c:
+                    g[v] = 2
                     app(v)
-                elif c == 98:
-                    cand = da + dist[v]
-                    if cand < best:
-                        best = cand
+                elif c == 3:
+                    return da + db
                 v = u + 1
                 c = g[v]
-                if c == 46:
-                    g[v] = 97
-                    dist[v] = da
+                if not c:
+                    g[v] = 2
                     app(v)
-                elif c == 98:
-                    cand = da + dist[v]
-                    if cand < best:
-                        best = cand
+                elif c == 3:
+                    return da + db
                 v = u - w
                 c = g[v]
-                if c == 46:
-                    g[v] = 97
-                    dist[v] = da
+                if not c:
+                    g[v] = 2
                     app(v)
-                elif c == 98:
-                    cand = da + dist[v]
-                    if cand < best:
-                        best = cand
+                elif c == 3:
+                    return da + db
                 v = u + w
                 c = g[v]
-                if c == 46:
-                    g[v] = 97
-                    dist[v] = da
+                if not c:
+                    g[v] = 2
                     app(v)
-                elif c == 98:
-                    cand = da + dist[v]
-                    if cand < best:
-                        best = cand
+                elif c == 3:
+                    return da + db
+            fa = nxt
         else:
-            end = len(qb)
             db += 1
-            app = qb.append
-            while hb < end:
-                u = qb[hb]
-                hb += 1
+            nxt = []
+            app = nxt.append
+            for u in fb:
                 v = u - 1
                 c = g[v]
-                if c == 46:
-                    g[v] = 98
-                    dist[v] = db
+                if not c:
+                    g[v] = 3
                     app(v)
-                elif c == 97:
-                    cand = db + dist[v]
-                    if cand < best:
-                        best = cand
+                elif c == 2:
+                    return da + db
                 v = u + 1
                 c = g[v]
-                if c == 46:
-                    g[v] = 98
-                    dist[v] = db
+                if not c:
+                    g[v] = 3
                     app(v)
-                elif c == 97:
-                    cand = db + dist[v]
-                    if cand < best:
-                        best = cand
+                elif c == 2:
+                    return da + db
                 v = u - w
                 c = g[v]
-                if c == 46:
-                    g[v] = 98
-                    dist[v] = db
+                if not c:
+                    g[v] = 3
                     app(v)
-                elif c == 97:
-                    cand = db + dist[v]
-                    if cand < best:
-                        best = cand
+                elif c == 2:
+                    return da + db
                 v = u + w
                 c = g[v]
-                if c == 46:
-                    g[v] = 98
-                    dist[v] = db
+                if not c:
+                    g[v] = 3
                     app(v)
-                elif c == 97:
-                    cand = db + dist[v]
-                    if cand < best:
-                        best = cand
-    return best if best < 1 << 30 else -1
-
-
-def solve_bitset(m, w, s, t, manhattan):
-    """BFS over Python integers used as bit sets: one bit per byte of the
-    maze text, newline bytes included as the wall column. Each level is
-    four shifts and a mask, all in C. Returns None to bail out when the
-    path proves to be a long narrow corridor (many levels past the
-    Manhattan bound, tiny frontier), where cell BFS is far cheaper."""
-    n = len(m)
-    if s > n // 2:
-        # Mirror the maze so the visited region sits in the high bits;
-        # the remaining-cells integer then shrinks as the search runs.
-        m = m[::-1]
-        s = n - 1 - s
-        t = n - 1 - t
-    rem = int(m.translate(TAB), 2)
-    f = 1 << (n - 1 - s)
-    target = 1 << (n - 1 - t)
-    rem ^= f
-    dist = 0
-    bail = 3 * manhattan + 256
-    while f:
-        dist += 1
-        f = ((f << 1) | (f >> 1) | (f << w) | (f >> w)) & rem
-        if f & target:
-            return dist
-        rem ^= f
-        if dist > bail and not dist & 255 and f.bit_count() < 48:
-            return None
+                elif c == 2:
+                    return da + db
+            fb = nxt
     return -1
 
 
-def has_open_neighbor(m, w, rows, cols, i):
-    r, c = divmod(i, w)
-    return (
-        (c > 0 and m[i - 1] != 35)
-        or (c < cols - 1 and m[i + 1] != 35)
-        or (r > 0 and m[i - w] != 35)
-        or (r < rows - 1 and m[i + w] != 35)
-    )
+def bit_search(m, w, s, t, manhattan):
+    """Bidirectional BFS over one Python integer: a bit per byte of the
+    maze text, newline bytes acting as the wall column. Each level is
+    four shifts and a mask, all in C, which wins while the frontier is
+    wide. First contact with the other frontier is exact. Returns None
+    to bail out when the frontier stays narrow — a long corridor,
+    where per-cell search is far cheaper than whole-grid bit work."""
+    n = len(m)
+    rem = int(m.translate(BITS), 2)
+    fa = 1 << (n - 1 - s)
+    fb = 1 << (n - 1 - t)
+    rem ^= fa | fb
+    da = db = 0
+    while fa and fb:
+        da += 1
+        raw = (fa << 1) | (fa >> 1) | (fa << w) | (fa >> w)
+        if raw & fb:
+            return da + db
+        fa = raw & rem
+        rem ^= fa
+        if not fa:
+            return -1
+        db += 1
+        raw = (fb << 1) | (fb >> 1) | (fb << w) | (fb >> w)
+        if raw & fa:
+            return da + db
+        fb = raw & rem
+        rem ^= fb
+        if not fb:
+            return -1
+        if n > 30000:
+            if da == 64:
+                if fa.bit_count() + fb.bit_count() < 16:
+                    return None
+            elif da > manhattan and not da & 63:
+                if fa.bit_count() + fb.bit_count() < 24:
+                    return None
+    return -1
+
+
+def astar_search(m, w, s, t, manhattan):
+    """A* with the row/column distance to E as estimate. A step raises
+    f = g + h by 0 or 2, so entries live in buckets by f: the current
+    bucket is a stack (toward-E neighbours pushed last, popped first,
+    so the search dives along a shortest route when one is open), the
+    f+2 bucket is the next list, and rare late buckets (a better g
+    found after its f level passed) go through a small heap of bucket
+    keys. Entries pack cell, row, column and g into one integer.
+    Returns None to bail out when the search sprawls — many pops, or f
+    far past the Manhattan bound — where plain searches win."""
+    g = bytearray(m).translate(WALL)
+    g += b"\x01" * w
+    sr, sc = divmod(s, w)
+    tr, tc = divmod(t, w)
+    dist = [-1] * (len(m) + w)
+    dist[s] = 0
+    buckets = {}
+    heap = []
+    cur = [s << 41 | sr << 30 | sc << 19]
+    nxt = []
+    f = manhattan
+    nxt_f = f + 2
+    f_cap = manhattan + 384
+    pops = 0
+    dw = w << 41
+    while cur or nxt or heap:
+        if not cur:
+            if nxt and (not heap or heap[0] > nxt_f):
+                cur, nxt = nxt, []
+                f = nxt_f
+                nxt_f = f + 2
+            else:
+                # Pop the smallest late-bucket key from the heap.
+                f = heap[0]
+                last = heap.pop()
+                if heap:
+                    heap[0] = last
+                    i = 0
+                    while True:
+                        j = 2 * i + 1
+                        if j >= len(heap):
+                            break
+                        if j + 1 < len(heap) and heap[j + 1] < heap[j]:
+                            j += 1
+                        if heap[j] >= heap[i]:
+                            break
+                        heap[i], heap[j] = heap[j], heap[i]
+                        i = j
+                cur = buckets.pop(f, [])
+                if not cur:
+                    continue
+            if f > f_cap:
+                return None
+        while cur:
+            pack = cur.pop()
+            pops += 1
+            if pops > 60000:
+                return None
+            u = pack >> 41
+            r = (pack >> 30) & 2047
+            c = (pack >> 19) & 2047
+            gu = pack & 524287
+            if dist[u] != gu:
+                continue
+            if u == t:
+                return gu
+            ng = gu + 1
+            ef = gu + abs(r - tr) + abs(c - tc)
+            # Away-row, away-column, toward-column, toward-row, so the
+            # stack pops toward-E neighbours first.
+            if tr >= sr:
+                row = ((-w, pack - dw - (1 << 30) + 1, 1 if r < tr else -1),
+                       (w, pack + dw + (1 << 30) + 1, -1 if r < tr else 1))
+            else:
+                row = ((w, pack + dw + (1 << 30) + 1, 1 if r > tr else -1),
+                       (-w, pack - dw - (1 << 30) + 1, -1 if r > tr else 1))
+            if tc >= sc:
+                col = ((-1, pack - (1 << 41) - (1 << 19) + 1,
+                        1 if c < tc else -1),
+                       (1, pack + (1 << 41) + (1 << 19) + 1,
+                        -1 if c < tc else 1))
+            else:
+                col = ((1, pack + (1 << 41) + (1 << 19) + 1,
+                        1 if c > tc else -1),
+                       (-1, pack - (1 << 41) - (1 << 19) + 1,
+                        -1 if c > tc else 1))
+            for off, npack, dh in (row[0], col[0], col[1], row[1]):
+                v = u + off
+                if not g[v]:
+                    dv = dist[v]
+                    if dv < 0 or ng < dv:
+                        dist[v] = ng
+                        nf = ef if dh < 0 else ef + 2
+                        if nf == f:
+                            cur.append(npack)
+                        elif nf == nxt_f:
+                            nxt.append(npack)
+                        else:
+                            b = buckets.get(nf)
+                            if b is None:
+                                buckets[nf] = [npack]
+                                heap.append(nf)
+                                i = len(heap) - 1
+                                while i > 0:
+                                    p = (i - 1) // 2
+                                    if heap[p] <= heap[i]:
+                                        break
+                                    heap[p], heap[i] = heap[i], heap[p]
+                                    i = p
+                            else:
+                                b.append(npack)
+    return -1
 
 
 def solve(m):
@@ -214,7 +252,6 @@ def solve(m):
     cols = nl if nl >= 0 else len(m)
     w = cols + 1
     n = len(m)
-    rows = (n + 1) // w
     s = m.find(b"S")
     t = m.find(b"E")
     sr, sc = divmod(s, w)
@@ -222,28 +259,34 @@ def solve(m):
     manhattan = abs(sr - tr) + abs(sc - tc)
     if manhattan == 1:
         return 1
-    if not has_open_neighbor(m, w, rows, cols, s):
-        return -1
-    if not has_open_neighbor(m, w, rows, cols, t):
-        return -1
-    walls = m.count(35)
-    thin = n > 2500 and max(rows, cols) > 24 * min(rows, cols)
-    if thin or (n > 6000 and walls * 100 > n * 43):
-        # Perfect mazes, serpentines and dense walls: the frontier stays
-        # narrow and the path runs to tens of thousands of levels, so
-        # per-cell BFS beats whole-grid bit operations. A wide frontier
-        # at level 64 (looped maze) restarts as bidirectional.
-        probe = n > 30000 and manhattan > 200 and walls * 100 <= n * 52
-        ans = solve_cell(m, w, s, probe)
-        if ans is None:
-            ans = solve_bidir(m, w, s, t)
-        return ans
-    ans = solve_bitset(m, w, s, t, manhattan)
+    if n < 3000:
+        # Small mazes: fixed overhead decides, except a long thin
+        # corridor, where whole-grid bit levels are nearly free.
+        if manhattan > 256:
+            return bit_search(m, w, s, t, manhattan)
+        return cell_search(m, w, s, t)
+    # Wall share from three samples: a full count costs over a
+    # millisecond on a large maze and only picks the search.
+    if n > 24576:
+        half = n // 2
+        sample = m[:8192] + m[half:half + 8192] + m[-8192:]
+    else:
+        sample = m
+    walls = sample.count(b"#")
+    density = walls / len(sample)
+    if density >= 0.40 or sample.count(b"##") * 5 > walls * 2:
+        # Perfect mazes and dense walls (narrow frontier, path possibly
+        # tens of thousands of levels), and serpentines (long wall
+        # runs): per-cell search.
+        return cell_search(m, w, s, t)
+    ans = astar_search(m, w, s, t, manhattan)
     if ans is None:
-        probe = n > 30000 and manhattan > 200 and walls * 100 <= n * 52
-        ans = solve_cell(m, w, s, probe)
-        if ans is None:
-            ans = solve_bidir(m, w, s, t)
+        if density < 0.34:
+            ans = bit_search(m, w, s, t, manhattan)
+            if ans is None:
+                ans = cell_search(m, w, s, t)
+        else:
+            ans = cell_search(m, w, s, t)
     return ans
 
 
